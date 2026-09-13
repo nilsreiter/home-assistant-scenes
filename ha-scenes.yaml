@@ -1000,7 +1000,7 @@ sequence:
           message: >-
             Running dynamic scene {{ scene }} with {{ lights|length }} lights: {{ lights|list }}.
           entity_id: "{{ this.entity_id }}"
-  - if: "{{ label != null and integration_entities('spook')|length > 0 }}"
+  - if: "{{ label != none and integration_entities('spook')|length > 0 }}"
     then:
       - variables:
           labelled_lights: "{{ label_entities(label) }}"
