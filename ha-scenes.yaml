@@ -40,6 +40,12 @@ blueprint:
 
     ## Changelog 
 
+    ### 3.7 (local patch)
+
+    - New options "Avoid white" and "Maximum hue angle per step": color changes now run along the color wheel in several short steps instead of one straight line through the color space, so lights no longer fade through white.
+    - "Transition time" can also be passed as field when the script is started or restarted; a value passed this way overrides the blueprint input.
+    - Lights that are `unavailable` or `unknown` are skipped in each round and ignored when checking whether a light was turned off, so the loop keeps running and picks them up again as soon as they are back. If all lights are unavailable or unknown, the script stops.
+
     ### 3.6
     
     - Script now also accepts lights with color mode "hs" (fixes #18)
@@ -613,6 +619,29 @@ blueprint:
           min: 0
           max: 30
           unit_of_measurement: s
+    avoid_white:
+      name: Avoid white when changing colors
+      description: >-
+        If enabled, the color change between two colors does not run in a
+        straight line through the color space (which often passes through
+        white), but along the color wheel (hue) with intermediate steps.
+        The transition time is split across these steps.
+      default: true
+      selector:
+        boolean: null
+    max_hue_step:
+      name: Maximum hue angle per step
+      description: >-
+        Only relevant if "Avoid white" is enabled. Maximum change of the hue
+        (in degrees on the color wheel) that is sent to a light in one step.
+        Smaller values avoid washed-out colors more reliably, but need more
+        commands (up to 6 steps per round).
+      default: 60
+      selector:
+        number:
+          min: 20
+          max: 180
+          unit_of_measurement: "°"
     stop_when_lights_turn_off:
       name: Stop the scene when the number of participating lights changes?
       description: >-
@@ -689,6 +718,18 @@ fields:
         min: 1
         max: 100
         unit_of_measurement: "%"
+  transition:
+    name: Transition time
+    description: >-
+      How long to move from one color to the next. Not used for color loop.
+      If empty, the value from the blueprint input is used.
+    required: false
+    default: !input transition
+    selector:
+      number:
+        min: 0
+        max: 30
+        unit_of_measurement: s
   my_scene:
     name: Define your own scene with your own colors
     description: >-
@@ -716,7 +757,11 @@ variables:
   hue_max: !input hue_max
   filter_manufacturer: !input filter_manufacturer
   skipgroups: !input skipgroups
-  transition: !input transition
+  default_transition: !input transition
+  transition: "{{ default_transition if transition is not defined or transition is none else transition }}"
+  avoid_white: !input avoid_white
+  max_hue_step: !input max_hue_step
+  inner_delay: !input inner_delay
   stop_when_lights_turn_off: !input stop_when_lights_turn_off
   debug: !input debug
   my_scene_int: |-
@@ -971,8 +1016,8 @@ variables:
 
     {% set ns.lights_temporary = [] %}
     {%- for ll in ns.l %}
-      {%- set colormodes = state_attr(ll, "supported_color_modes") -%}
-      {%- if (intersect(colormodes, ["xy", "rgb", "rgbw", "hs"]) | count > 0) or (include_mode_color_temp and "color_temp" in colormodes) or (not include_mode_color_temp and scene_name.n in ["Bright", "Concentrate", "Cool bright", "Dimmed", "Energize", "Nightlight", "Read", "Relax", "Rest"]) -%}
+      {%- set colormodes = state_attr(ll, "supported_color_modes") or [] -%}
+      {%- if is_state(ll, ["unavailable", "unknown"]) or (intersect(colormodes, ["xy", "rgb", "rgbw", "hs"]) | count > 0) or (include_mode_color_temp and "color_temp" in colormodes) or (not include_mode_color_temp and scene_name.n in ["Bright", "Concentrate", "Cool bright", "Dimmed", "Energize", "Nightlight", "Read", "Relax", "Rest"]) -%}
         {% set ns.lights_temporary = ns.lights_temporary + [ll] %}
       {%- endif -%}
     {%- endfor -%}
@@ -1023,7 +1068,7 @@ sequence:
             ) or
             (
               (repeat_delay.hours > 0 or repeat_delay.minutes > 0 or repeat_delay.seconds > 0) and 
-              (( lights | list | count ) == (lights | select('is_state', 'on') | list | count))
+              ((lights | reject('is_state', ['unavailable', 'unknown']) | reject('is_state', 'on') | list | count) == 0)
             ) 
         }}
       sequence:
@@ -1036,6 +1081,7 @@ sequence:
                   Entering loop {{ repeat.index }}
                 entity_id: "{{ this.entity_id }}"
         - variables:
+            active_lights: "{{ lights | reject('is_state', ['unavailable', 'unknown']) | list }}"
             colors: |-
               # shuffle color order
               {% set ns = namespace(x = scene_name.c) %}
@@ -1047,86 +1093,196 @@ sequence:
               {% endfor %}
               {{ ns.x }}
             first: "{{ repeat.index == 1}}"
+        - if: "{{ active_lights | count == 0 }}"
+          then:
+            - stop: "All lights are unavailable"
+        - variables:
+            plan: |-
+              {# Plan the color path of every light: from its current hue to the target hue, along the color wheel #}
+              {% macro xy_to_hs(x, y) %}
+                {%- set X = x / y -%}
+                {%- set Z = (1 - x - y) / y -%}
+                {%- set lr = 3.2406 * X - 1.5372 - 0.4986 * Z -%}
+                {%- set lg = -0.9689 * X + 1.8758 + 0.0415 * Z -%}
+                {%- set lb = 0.0557 * X - 0.2040 + 1.0570 * Z -%}
+                {%- set mx0 = [lr, lg, lb] | max -%}
+                {%- set cr = [lr / mx0, 0] | max -%}
+                {%- set cg = [lg / mx0, 0] | max -%}
+                {%- set cb = [lb / mx0, 0] | max -%}
+                {%- set r = 12.92 * cr if cr <= 0.0031308 else 1.055 * (cr ** (1/2.4)) - 0.055 -%}
+                {%- set g = 12.92 * cg if cg <= 0.0031308 else 1.055 * (cg ** (1/2.4)) - 0.055 -%}
+                {%- set b = 12.92 * cb if cb <= 0.0031308 else 1.055 * (cb ** (1/2.4)) - 0.055 -%}
+                {%- set mx = [r, g, b] | max -%}
+                {%- set mn = [r, g, b] | min -%}
+                {%- set d = mx - mn -%}
+                {%- set h = 0 if d == 0 else (60 * (((g - b) / d) % 6) if mx == r else (60 * ((b - r) / d + 2) if mx == g else 60 * ((r - g) / d + 4))) -%}
+                {%- set s = 0 if mx == 0 else d / mx * 100 -%}
+                {{ [h | round(1), s | round(1)] }}
+              {% endmacro %}
+              {% set ns = namespace(items=[]) %}
+              {% if avoid_white and scene_name.n != "Colorloop" %}
+                {% set step_size = [max_hue_step | float(60), 10] | max %}
+                {% for l in active_lights %}
+                  {% set t = colors[loop.index % colors | length] %}
+                  {% if scene_name.n == "Random" %}
+                    {% set tgt = [t | first, [t | last, 100] | min] %}
+                  {% else %}
+                    {% set tgt = xy_to_hs(t | first, t | last) | from_json %}
+                  {% endif %}
+                  {% set h1 = tgt[0] %}
+                  {% set s1 = tgt[1] %}
+                  {% set colormodes = state_attr(l, "supported_color_modes") or [] %}
+                  {% set ct = intersect(colormodes, ["xy", "rgb", "rgbw", "hs"]) | count == 0 %}
+                  {% set cur = state_attr(l, "hs_color") %}
+                  {% set known = (not ct) and is_state(l, "on") and cur is not none %}
+                  {% if known and cur[1] >= 10 %}
+                    {% set h0 = cur[0] %}
+                    {% set s0 = cur[1] %}
+                    {% set dh = ((h1 - h0 + 540) % 360) - 180 %}
+                  {% else %}
+                    {% set h0 = h1 %}
+                    {% set s0 = cur[1] if known else s1 %}
+                    {% set dh = 0 %}
+                  {% endif %}
+                  {% set n = [[(dh | abs / step_size) | round(0, 'ceil') | int, 1] | max, 6] | min %}
+                  {% set ns.items = ns.items + [{'e': l, 'h0': h0, 's0': s0, 'h1': h1, 's1': s1, 'dh': dh, 'n': n, 'ct': ct, 'once': (ct or not known)}] %}
+                {% endfor %}
+              {% endif %}
+              {{ ns.items }}
+        - variables:
+            steps: >-
+              {% if plan | length == 0 or not transition %}1{% else %}{{ [plan | map(attribute='n') | max, 1] | max }}{% endif %}
+            step_transition: "{{ (transition | float(0)) / steps }}"
+            step_delay: "{{ [ (transition | float(0)) / steps - (active_lights | count) * (inner_delay | float(0)), 0 ] | max }}"
         - repeat:
-            for_each: "{{ lights }}"
+            count: "{{ steps }}"
             sequence:
               - variables:
-                  datadict: |-
-                    {# Macro generated by Claude and adapted #}
-                    {% macro xy_to_rgb(x, y, Y=1.0, scale_to_255=true) %}
-                      {# Step 1: Convert xy to XYZ #}
-                      {%- set X = (x * Y) / y -%}
-                      {%- set Z = ((1 - x - y) * Y) / y -%}
+                  step: "{{ repeat.index }}"
+              - repeat:
+                  for_each: "{{ active_lights }}"
+                  sequence:
+                    - variables:
+                        send: "{{ plan | length == 0 or step == 1 or not (plan | selectattr('e', 'eq', repeat.item) | first).once }}"
+                        datadict: |-
+                          {# Macro generated by Claude and adapted #}
+                          {% macro xy_to_rgb(x, y, Y=1.0, scale_to_255=true) %}
+                            {# Step 1: Convert xy to XYZ #}
+                            {%- set X = (x * Y) / y -%}
+                            {%- set Z = ((1 - x - y) * Y) / y -%}
                       
-                      {# Step 2: Convert XYZ to linear RGB using sRGB matrix #}
-                      {%- set linear_r = 3.2406 * X - 1.5372 * Y - 0.4986 * Z -%}
-                      {%- set linear_g = -0.9689 * X + 1.8758 * Y + 0.0415 * Z -%}
-                      {%- set linear_b = 0.0557 * X - 0.2040 * Y + 1.0570 * Z -%}
+                            {# Step 2: Convert XYZ to linear RGB using sRGB matrix #}
+                            {%- set linear_r = 3.2406 * X - 1.5372 * Y - 0.4986 * Z -%}
+                            {%- set linear_g = -0.9689 * X + 1.8758 * Y + 0.0415 * Z -%}
+                            {%- set linear_b = 0.0557 * X - 0.2040 * Y + 1.0570 * Z -%}
                       
-                      {# Step 3: Apply gamma correction #}
-                      {%- set gamma_r = 12.92 * linear_r if linear_r <= 0.0031308 else 1.055 * (linear_r ** (1/2.4)) - 0.055 -%}
-                      {%- set gamma_g = 12.92 * linear_g if linear_g <= 0.0031308 else 1.055 * (linear_g ** (1/2.4)) - 0.055 -%}
-                      {%- set gamma_b = 12.92 * linear_b if linear_b <= 0.0031308 else 1.055 * (linear_b ** (1/2.4)) - 0.055 -%}
+                            {# Step 3: Apply gamma correction #}
+                            {%- set gamma_r = 12.92 * linear_r if linear_r <= 0.0031308 else 1.055 * (linear_r ** (1/2.4)) - 0.055 -%}
+                            {%- set gamma_g = 12.92 * linear_g if linear_g <= 0.0031308 else 1.055 * (linear_g ** (1/2.4)) - 0.055 -%}
+                            {%- set gamma_b = 12.92 * linear_b if linear_b <= 0.0031308 else 1.055 * (linear_b ** (1/2.4)) - 0.055 -%}
                       
-                      {# Step 4: Clamp values to 0-1 range #}
-                      {%- set clamped_r = [0, [gamma_r, 1] | min] | max -%}
-                      {%- set clamped_g = [0, [gamma_g, 1] | min] | max -%}
-                      {%- set clamped_b = [0, [gamma_b, 1] | min] | max -%}
+                            {# Step 4: Clamp values to 0-1 range #}
+                            {%- set clamped_r = [0, [gamma_r, 1] | min] | max -%}
+                            {%- set clamped_g = [0, [gamma_g, 1] | min] | max -%}
+                            {%- set clamped_b = [0, [gamma_b, 1] | min] | max -%}
                       
-                      {# Step 5: Scale to 0-255 if requested, otherwise return 0-1 range #}
-                      {%- if scale_to_255 -%}
-                        {{ [ (clamped_r * 255) | round | int, (clamped_g * 255) | round | int, (clamped_b * 255) | round | int ] }}
-                      {%- else -%}
-                        {{ [ clamped_r, clamped_g, clamped_b ] }}
-                      {%- endif -%}
-                    {% endmacro %}
+                            {# Step 5: Scale to 0-255 if requested, otherwise return 0-1 range #}
+                            {%- if scale_to_255 -%}
+                              {{ [ (clamped_r * 255) | round | int, (clamped_g * 255) | round | int, (clamped_b * 255) | round | int ] }}
+                            {%- else -%}
+                              {{ [ clamped_r, clamped_g, clamped_b ] }}
+                            {%- endif -%}
+                          {% endmacro %}
 
-                    {% if scene_name.n == "Colorloop" %}
-                      {% set oldcol = state_attr(repeat.item, "hs_color") %}
-                      {% if first or (oldcol == None) %}
-                        {% set dd = {"hs_color": [ range(hue_min|default(0),hue_max|default(360))|random, range(sat_min|default(99),sat_max|default(101))|random] } %}
-                      {% else %}
-                        {% set dd = { 
-                          "hs_color": [(oldcol[0]+10)%360,oldcol[1]],
-                          "transition": ( repeat_delay.hours*60*60 + repeat_delay.minutes*60 + repeat_delay.seconds )
-                        } %}
-                      {% endif %}
-                    {% elif scene_name.n == "Random" %}
-                      {% set xy = colors[repeat.index % colors|length] %}
-                      {% set dd = {"hs_color": [xy|first, xy|last] } %}
-                    {% else %}
-                      {% if state_attr(repeat.item, "supported_color_modes") == ["rgbw"] %}
-                        {% set xy = colors[repeat.index % colors|length] %}
-                        {% set dd = {"rgbw_color": (xy_to_rgb(xy|first, xy|last) | from_json) + [0] } %}
-                      {% elif state_attr(repeat.item, "supported_color_modes") == ["rgb"] %}
-                        {% set xy = colors[repeat.index % colors|length] %}
-                        {% set dd = {"rgb_color": xy_to_rgb(xy|first, xy|last) | from_json } %}
-                      {% else %}
-                        {% set xy = colors[repeat.index % colors|length] %}
-                        {% set dd = {"xy_color": [xy|first, xy|last] } %}
-                      {% endif %}
-                    {% endif %}
+                          {% macro hs_to_rgb(h, s) %}
+                            {%- set c = s / 100 -%}
+                            {%- set hp = (h % 360) / 60 -%}
+                            {%- set x = c * (1 - (((hp % 2) - 1) | abs)) -%}
+                            {%- set m = 1 - c -%}
+                            {%- set i = hp | int -%}
+                            {%- set r = [c, x, 0, 0, x, c][i] -%}
+                            {%- set g = [x, c, c, x, 0, 0][i] -%}
+                            {%- set b = [0, 0, x, c, c, x][i] -%}
+                            {{ [ ((r + m) * 255) | round | int, ((g + m) * 255) | round | int, ((b + m) * 255) | round | int ] }}
+                          {% endmacro %}
 
-                    {% if brightness_value != "x" and first %}
-                      {% set bd = {"brightness_pct": brightness_value } %}
-                      {% set dd = dict(dd, **bd) %}
-                    {% endif %}
+                          {% if scene_name.n == "Colorloop" %}
+                            {% set oldcol = state_attr(repeat.item, "hs_color") %}
+                            {% if first or (oldcol == None) %}
+                              {% set dd = {"hs_color": [ range(hue_min|default(0),hue_max|default(360))|random, range(sat_min|default(99),sat_max|default(101))|random] } %}
+                            {% else %}
+                              {% set dd = { 
+                                "hs_color": [(oldcol[0]+10)%360,oldcol[1]],
+                                "transition": ( repeat_delay.hours*60*60 + repeat_delay.minutes*60 + repeat_delay.seconds )
+                              } %}
+                            {% endif %}
+                          {% elif plan | length > 0 %}
+                            {% set p = plan | selectattr('e', 'eq', repeat.item) | first %}
+                            {% set modes = state_attr(repeat.item, "supported_color_modes") %}
+                            {% if p.ct %}
+                              {% set xy = colors[repeat.index % colors|length] %}
+                              {% set dd = {"xy_color": [xy|first, xy|last] } %}
+                            {% else %}
+                              {% set f = step / steps %}
+                              {% set hue = ((p.h0 + p.dh * f) % 360) | round(1) %}
+                              {% set sat = (p.s0 + (p.s1 - p.s0) * f) | round(1) %}
+                              {% if modes == ["rgbw"] %}
+                                {% set dd = {"rgbw_color": (hs_to_rgb(hue, sat) | from_json) + [0] } %}
+                              {% elif modes == ["rgb"] %}
+                                {% set dd = {"rgb_color": hs_to_rgb(hue, sat) | from_json } %}
+                              {% else %}
+                                {% set dd = {"hs_color": [hue, sat] } %}
+                              {% endif %}
+                            {% endif %}
+                            {% set tr = (transition | float(0)) if p.once else (step_transition | float(0)) %}
+                            {% if tr > 0 %}
+                              {% set dd = dict(dd, **{"transition": tr | round(2)}) %}
+                            {% endif %}
+                          {% elif scene_name.n == "Random" %}
+                            {% set xy = colors[repeat.index % colors|length] %}
+                            {% set dd = {"hs_color": [xy|first, xy|last] } %}
+                          {% else %}
+                            {% if state_attr(repeat.item, "supported_color_modes") == ["rgbw"] %}
+                              {% set xy = colors[repeat.index % colors|length] %}
+                              {% set dd = {"rgbw_color": (xy_to_rgb(xy|first, xy|last) | from_json) + [0] } %}
+                            {% elif state_attr(repeat.item, "supported_color_modes") == ["rgb"] %}
+                              {% set xy = colors[repeat.index % colors|length] %}
+                              {% set dd = {"rgb_color": xy_to_rgb(xy|first, xy|last) | from_json } %}
+                            {% else %}
+                              {% set xy = colors[repeat.index % colors|length] %}
+                              {% set dd = {"xy_color": [xy|first, xy|last] } %}
+                            {% endif %}
+                          {% endif %}
 
-                    {% if transition and scene != "Colorloop" %}
-                      {% set bd = {"transition": transition } %}
-                      {% set dd = dict(dd, **bd) %}
-                    {% endif %}
-                    {{ dd }}
-              - action: light.turn_on
-                data: "{{ datadict }}"
-                target:
-                  entity_id: "{{ repeat.item }}"
-              - delay: !input inner_delay
+                          {% if brightness_value != "x" and first and step == 1 %}
+                            {% set bd = {"brightness_pct": brightness_value } %}
+                            {% set dd = dict(dd, **bd) %}
+                          {% endif %}
+
+                          {% if transition and scene != "Colorloop" and plan | length == 0 %}
+                            {% set bd = {"transition": transition } %}
+                            {% set dd = dict(dd, **bd) %}
+                          {% endif %}
+                          {{ dd }}
+                    - if: "{{ send }}"
+                      then:
+                        - action: light.turn_on
+                          continue_on_error: true
+                          data: "{{ datadict }}"
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                        - delay: !input inner_delay
+              - if: "{{ step < steps }}"
+                then:
+                  - delay:
+                      seconds: "{{ step_delay }}"
         - if: "{{ stop_when_lights_turn_off }}"
           then:
             - wait_for_trigger:
                 - trigger: template
-                  value_template: "{{ (( lights | list | count ) != (lights | select('is_state', 'on') | list | count)) }}"
+                  value_template: "{{ ((lights | reject('is_state', ['unavailable', 'unknown']) | reject('is_state', 'on') | list | count) > 0) }}"
+                - trigger: template
+                  value_template: "{{ (lights | reject('is_state', ['unavailable', 'unknown']) | list | count) == 0 }}"
               timeout: "{{ repeat_delay }}"
           else:
             - if: "{{ repeat_delay.hours > 0 or repeat_delay.minutes > 0 or repeat_delay.seconds > 0 }}"
