@@ -40,6 +40,10 @@ blueprint:
 
     ## Changelog 
 
+    ### 3.7
+    
+    - Colors in your own scene ("Special: My scene") can now also be a color temperature: a plain number in the list of colors (e.g., `6500`) is sent as `color_temp_kelvin` instead of an XY color. Lights that support color temperature show it with their white LEDs, which gives a much cleaner white next to the colored lights than an XY white. Lights that only support colors get the matching color, converted by Home Assistant.
+
     ### 3.6
     
     - Script now also accepts lights with color mode "hs" (fixes #18)
@@ -695,6 +699,8 @@ fields:
       Expects a dictionary containing a "c" key. The "c" key contains a 
       list of colors in "XY" format. A valid entry would be:
         `{"c":[[0.2361,0.2152],[0.2557,0.2325]]}`
+      An entry can also be a plain number, which is used as a color temperature in Kelvin
+      (e.g., `{"c":[[0.701,0.299],[0.3,0.6],6500]}`).
       There is no limit on the number of colors. Specifying a scene here overwrites the selection
       in the dropdown above (i.e., the field "scene").
     required: false
@@ -1095,7 +1101,9 @@ sequence:
                       {% set xy = colors[repeat.index % colors|length] %}
                       {% set dd = {"hs_color": [xy|first, xy|last] } %}
                     {% else %}
-                      {% if state_attr(repeat.item, "supported_color_modes") == ["rgbw"] %}
+                      {% if colors[repeat.index % colors|length] is number %}
+                        {% set dd = {"color_temp_kelvin": colors[repeat.index % colors|length] | int } %}
+                      {% elif state_attr(repeat.item, "supported_color_modes") == ["rgbw"] %}
                         {% set xy = colors[repeat.index % colors|length] %}
                         {% set dd = {"rgbw_color": (xy_to_rgb(xy|first, xy|last) | from_json) + [0] } %}
                       {% elif state_attr(repeat.item, "supported_color_modes") == ["rgb"] %}
