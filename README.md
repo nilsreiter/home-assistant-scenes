@@ -38,6 +38,25 @@ target:
 
 ## Changelog 
 
+### 3.7
+
+- New scene category "Vibrant" (Cancun, Fruity popsicle, Juicy watermelon, Malibu pink, Summer splash)
+- Colors in your own scene ("Special: My scene") can now also be a color temperature: a plain number in the list of colors (e.g., `6500`) is sent as `color_temp_kelvin` instead of an XY color. Lights that support color temperature show it with their white LEDs, which gives a much cleaner white next to the colored lights than an XY white. Lights that only support colors get the matching color, converted by Home Assistant (thanks, @jrkmtf)
+- Dynamic scenes no longer stop when a single light fails to respond; that light is skipped for the round (thanks, @jrkmtf)
+- Fixed the label check, which ran even without a label if Spook was installed, and made the script fail for non-admin users (thanks, @phobeus81)
+
+### 3.6
+
+- Script now also accepts lights with color mode "hs" (fixes #18)
+- New scene categories "Harvest" and "Wanderlust" (thanks, @MVrauwdeunt)
+
+### 3.5
+
+- Fixed typos in the examples
+- Added a new field called "Initial Action", used to specify actions that run before the main loop. Can be empty.
+- (Some) support for RGBW color mode: For lights that *only* support RGB or RGBW color modes, the color is automatically converted into RGB/RGBW. In case of RGBW, the white value is set to 0. This probably doesn't work perfectly. If you encounter issues, please try with turning the lights off first, using the new initial action feature.
+- Simplified some of the template magic by using new functions, therefore minimum Home Assistant version is now 2025.4.
+
 ### 3.4
 
 - You can now specify a label, which will then be added to all participating lights. **This requires [Spook](https://spook.boo) to be installed**, which can be done via HACS. Assigning a label makes it easier to control the brightness of the participating lights. It is best to use one label per script, and not to use these labels for anything else, because the script first removes the label from all entities.

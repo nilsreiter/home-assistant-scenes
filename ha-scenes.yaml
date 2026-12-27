@@ -42,7 +42,10 @@ blueprint:
 
     ### 3.7
     
-    - Colors in your own scene ("Special: My scene") can now also be a color temperature: a plain number in the list of colors (e.g., `6500`) is sent as `color_temp_kelvin` instead of an XY color. Lights that support color temperature show it with their white LEDs, which gives a much cleaner white next to the colored lights than an XY white. Lights that only support colors get the matching color, converted by Home Assistant.
+    - New scene category "Vibrant" (Cancun, Fruity popsicle, Juicy watermelon, Malibu pink, Summer splash)
+    - Colors in your own scene ("Special: My scene") can now also be a color temperature: a plain number in the list of colors (e.g., `6500`) is sent as `color_temp_kelvin` instead of an XY color. Lights that support color temperature show it with their white LEDs, which gives a much cleaner white next to the colored lights than an XY white. Lights that only support colors get the matching color, converted by Home Assistant (thanks, @jrkmtf)
+    - Dynamic scenes no longer stop when a single light fails to respond; that light is skipped for the round (thanks, @jrkmtf)
+    - Fixed the label check, which ran even without a label if Spook was installed, and made the script fail for non-admin users (thanks, @phobeus81)
 
     ### 3.6
     
@@ -303,6 +306,11 @@ blueprint:
         - "Sunrise: Horizon"
         - "Sunrise: Sunflare"
         - "Sunrise: Valley dawn"
+        - "Vibrant: Juicy watermelon"
+        - "Vibrant: Fruity popsicle"
+        - "Vibrant: Malibu pink"
+        - "Vibrant: Summer splash"
+        - "Vibrant: Cancun"
         - "Wanderlust: Coastal nights"
         - "Wanderlust: Island warmth"
         - "Wanderlust: Ocean escape"
@@ -442,6 +450,11 @@ blueprint:
             - "Sunrise: Horizon"
             - "Sunrise: Sunflare"
             - "Sunrise: Valley dawn"
+            - "Vibrant: Juicy watermelon"
+            - "Vibrant: Fruity popsicle"
+            - "Vibrant: Malibu pink"
+            - "Vibrant: Summer splash"
+            - "Vibrant: Cancun"
             - "Wanderlust: Coastal nights"
             - "Wanderlust: Island warmth"
             - "Wanderlust: Ocean escape"
@@ -865,6 +878,11 @@ variables:
       {"c":[[0.4171,0.3962],[0.4379,0.4044],[0.4693,0.3698],[0.5022,0.3031],[0.3032,0.2117]],"b":0.65,"s":"Wanderlust","n":"Coastal nights"},
       {"c":[[0.3402,0.4451],[0.3208,0.3554],[0.3607,0.3855],[0.3924,0.3918],[0.4152,0.3907]],"b":1.00,"s":"Wanderlust","n":"Ocean escape"},
       {"c":[[0.5052,0.4257],[0.4803,0.4201],[0.4456,0.3920],[0.4148,0.3805],[0.3907,0.3652]],"b":0.61,"s":"Wanderlust","n":"Island warmth"},
+      {"c":[[0.3724,0.3764],[0.3968,0.3785],[0.4726,0.3382],[0.3145,0.4451],[0.4659,0.4088]],"b":1.00,"s":"Vibrant","n":"Juicy watermelon"},
+      {"c":[[0.4818,0.4563],[0.5555,0.3219],[0.4354,0.4081],[0.4374,0.3546],[0.3794,0.3712]],"b":0.80,"s":"Vibrant","n":"Fruity popsicle"},
+      {"c":[[0.4548,0.2433],[0.3678,0.1839],[0.1561,0.1606],[0.1540,0.0799],[0.5573,0.3226]],"b":0.80,"s":"Vibrant","n":"Malibu pink"},
+      {"c":[[0.4054,0.3863],[0.4745,0.3121],[0.4130,0.3408],[0.4516,0.2303],[0.3865,0.3606]],"b":0.75,"s":"Vibrant","n":"Summer splash"},
+      {"c":[[0.6153,0.3655],[0.6156,0.2808],[0.6696,0.3237],[0.5352,0.2797],[0.5121,0.4371]],"b":0.80,"s":"Vibrant","n":"Cancun"},
       {"c":[
         [ range(hue_min|default(0),hue_max|default(360))|random,range(sat_min|default(99),sat_max|default(101))|random ],
         [ range(hue_min|default(0),hue_max|default(360))|random,range(sat_min|default(99),sat_max|default(101))|random ],
