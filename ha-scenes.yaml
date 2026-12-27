@@ -1121,6 +1121,7 @@ sequence:
                 data: "{{ datadict }}"
                 target:
                   entity_id: "{{ repeat.item }}"
+                continue_on_error: true
               - delay: !input inner_delay
         - if: "{{ stop_when_lights_turn_off }}"
           then:
